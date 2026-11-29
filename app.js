@@ -65,6 +65,12 @@
   function trackGet(id) { return tdb().then(db => new Promise((res, rej) => { const r = db.transaction('tracks').objectStore('tracks').get(id); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); })); }
   function trackDel(id) { return tdb().then(db => new Promise(res => { const tx = db.transaction('tracks', 'readwrite'); tx.objectStore('tracks').delete(id); tx.oncomplete = res; tx.onerror = res; })); }
 
+  // voice recordings ("Hum it"): one short recording per song, kept on this phone
+  const memoKey = id => 'memo:' + SET.lib + ':' + id;
+  function memoPut(id, blob) { return trackPut(memoKey(id), new File([blob], 'memo', { type: blob.type || 'audio/mp4' })); }
+  function memoGet(id) { return trackGet(memoKey(id)); }
+  function memoDel(id) { return trackDel(memoKey(id)); }
+
   // ---------- helpers ----------
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
@@ -210,6 +216,7 @@
   // ---------- render root ----------
   function render() {
     document.body.classList.toggle('lookB', SET.look === 'B');
+    document.body.classList.toggle('has-ov', !!UI.overlay);
     ['S', 'L', 'XL'].forEach(z => document.body.classList.toggle('ls-' + z, (SET.listSize || 'M') === z));
     document.documentElement.style.setProperty('--lyric-size', SET.lyricSize + 'px');
     const v = UI.view;
@@ -242,7 +249,7 @@
       <button class="heart kn${s.known ? ' on' : ''}" data-act="knowntog" data-id="${s.id}" aria-label="${s.known ? 'I know it (tap to unmark)' : 'Mark: I know it'}" aria-pressed="${s.known ? 'true' : 'false'}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${s.known ? 3.2 : 2}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg></button>
       <button class="open" data-act="open" data-id="${s.id}">
         <span class="key rk${s.key ? '' : ' none'}" data-act="rowkey" data-id="${s.id}" role="button" aria-label="Change key">${keyHTML(s.key)}</span>
-        ${s.meter ? `<span class="meter">${esc(s.meter)}</span>` : ''}
+        ${s.memo ? `<span class="micb" data-act="memoplay" data-id="${s.id}" role="button" aria-label="Play your recording"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>` : ''}
         ${s.lyrics ? '<span class="lyrmark" aria-hidden="true">≡</span>' : ''}<span class="ttl">${s.track ? '<span class="known" style="color:var(--accent)">♪ </span>' : ''}${esc(s.title)}${s.tune ? `<span class="tune">  · ${esc(s.tune)}</span>` : ''}</span>
       </button>
       ${s.lyrics ? `<button class="heart" data-act="peek" data-id="${s.id}" aria-label="Preview lyrics" style="color:var(--muted)">${I.lines}</button>` : '<span class="sp" style="width:22px;flex:none"></span>'}
@@ -341,28 +348,21 @@
     const parts = parseLyrics(s.lyrics);
     const canPlay = s.track || li.vid || li.embed;
     return `<div class="page">
-      <div class="songhead">
-        <div class="hrow">
-          <button class="back" data-act="back" style="flex:1">${I.back}${esc(backLabel)}</button>
-          <button class="ibtn" data-act="size" data-d="-2" aria-label="Smaller text" style="font-weight:800">A−</button>
-          <button class="ibtn" data-act="size" data-d="2" aria-label="Bigger text" style="font-weight:800;font-size:17px">A+</button>
-          <button class="btn" style="min-height:40px" data-act="editsong" data-id="${s.id}">${I.edit}Edit</button>
+      <div class="songhead slim">
+        <div class="shrow1">
+          <button class="ibtn sm ghost" data-act="back" aria-label="Back to ${esc(backLabel)}">${I.back}</button>
+          <span class="songtitle" dir="auto">${esc(s.title)}${s.known ? ' <span style="color:var(--ok)">✓</span>' : ''}</span>
+          <button class="ibtn sm ghost" data-act="editsong" data-id="${s.id}" aria-label="Edit song">${I.edit}</button>
         </div>
-        <div class="rtl" style="display:flex;flex-direction:column;gap:4px">
-          <span class="songtitle">${esc(s.title)}${s.known ? ' <span style="color:var(--ok);font-size:20px">✓</span>' : ''}</span>
-          <span class="meta"><button class="key${s.key ? '' : ' none'} keybtn" data-act="songkey" data-id="${s.id}" aria-label="Key: change it or see other songs in this key">${keyHTML(s.key, '+ Add key')} ▾</button>${s.tune ? `<span>${esc(s.tune)}</span>` : ''}${S && S.name ? `<span>· ${esc(S.name)}</span>` : ''}${s.meter ? `<span>· ${esc(s.meter)}</span>` : ''}${freygish(s.key) ? `<span class="fry" dir="ltr">freygish · A in ${esc(freygish(s.key).a)}, B in ${esc(freygish(s.key).b)}</span>` : ''}</span>
-          ${s.partB ? `<span class="muted" style="font-size:14px">Part B starts: <b style="color:var(--ink)">${esc(s.partB)}</b></span>` : ''}
-          ${s.otherKeys ? `<span class="muted" style="font-size:13px" dir="ltr">Also sung in ${esc(s.otherKeys)}</span>` : ''}
-          <span class="places" dir="ltr">${pl.length ? (others.length ? `<span class="muted">Also in</span>${others.map(p => `<button class="chip" data-act="goplace" data-li="${p.li}" data-si="${p.si}">${esc(placeName(p))}</button>`).join('')}` : '') : `<span class="muted">${s.lang ? 'Lyrics · ' + esc(s.lang) + ' · ' : ''}Not on a list yet</span>`}<button class="chip add" data-act="places" data-id="${s.id}">${pl.length ? '＋ Lists' : '＋ Put on a list'}</button></span>
-          ${alsoInOther(s) ? `<span style="font-size:12px;font-weight:700;color:#1F5FBF">Also in ${esc(alsoInOther(s))}</span>` : ''}
+        <div class="meta rtl"><button class="key${s.key ? '' : ' none'} keybtn" data-act="songkey" data-id="${s.id}" aria-label="Key: change it or see other songs in this key">${keyHTML(s.key, '+ Key')} ▾</button>${s.tune ? `<span>${esc(s.tune)}</span>` : ''}${S && S.name ? `<span>· ${esc(S.name)}</span>` : ''}${s.meter ? `<span dir="ltr">· ${esc(s.meter)}</span>` : ''}${freygish(s.key) ? `<span class="fry" dir="ltr">freygish · B in ${esc(freygish(s.key).b)}</span>` : ''}${s.partB ? `<span>· Part B: <b>${esc(s.partB)}</b></span>` : ''}${s.otherKeys ? `<span dir="ltr">· also ${esc(s.otherKeys)}</span>` : ''}</div>
+        <div class="actrow iconrow">
+          <button class="ib ev${on ? ' on' : ''}" data-act="star" data-id="${s.id}" data-re="1">${I.star(on).replace(/var\(--accent\)/g, on ? 'var(--accent)' : '#FFFDF8').replace('#9A8F80', '#FFFDF8')}<span>${on ? '#' + (ev().ids.indexOf(s.id) + 1) : 'Event'}</span></button>
+          <button class="ib memo${s.memo ? ' has' : ''}${MEMO.id === s.id ? ' on' : ''}" data-act="${s.memo ? 'memoplay' : 'memo'}" data-id="${s.id}" aria-label="${s.memo ? 'Play your recording' : 'Record the tune'}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>${s.memo ? '<span>▶</span>' : ''}</button>
+          ${canPlay ? `<button class="ib yt${GP.songId === s.id ? ' on' : ''}" data-act="yttoggle" data-id="${s.id}" aria-label="${GP.songId === s.id ? 'Stop and close the player' : 'Play'}">${GP.songId === s.id ? '■' : I.play(GP.songId === s.id ? '#fff' : 'var(--ink)')}<span>${GP.songId === s.id ? 'Stop' : (s.track ? 'Track' : 'Play')}</span></button>`
+            : `<a class="ib" href="${esc(li.url || ytSearchUrl(s))}" target="_blank" rel="noopener" aria-label="Find on YouTube"><span>Find ↗</span></a>`}
+          <button class="ib" data-act="aamenu" aria-label="Text size">Aa</button>
+          <button class="ib" data-act="songmore" data-id="${s.id}" aria-label="More">•••</button>
         </div>
-        <div class="actrow" style="display:flex;gap:8px">
-          <button class="btn ${on ? '' : 'primary'}" style="flex:1${on ? ';background:var(--accent-soft);border-color:var(--accent);color:var(--accent-ink)' : ''}" data-act="star" data-id="${s.id}" data-re="1">${I.star(on).replace(/var\(--accent\)/g, on ? 'var(--accent)' : '#FFFDF8').replace('#9A8F80', '#FFFDF8')}${on ? 'Added · #' + (ev().ids.indexOf(s.id) + 1) : 'Add to event'}</button>
-          <button class="ibtn" data-act="addto" data-id="${s.id}" aria-label="Add to another event">${I.cal.replace('#1F5FBF', 'var(--ink)').replace(/14/g, '18')}</button>
-          ${canPlay ? (GP.songId === s.id ? `<button class="btn" style="flex:1" data-act="gpexpand">${GP.mode === 'mini' ? 'Show player' : 'Playing…'}</button>` : (s.track && li.vid ? `<button class="btn" style="flex:1" data-act="listen" data-src="audio">${I.play('var(--ink)')}My track</button><button class="btn" style="flex:.8" data-act="listen" data-src="yt">YouTube</button>` : `<button class="btn" style="flex:1" data-act="listen">${I.play('var(--ink)')}${s.track ? 'My track' : 'Listen'}</button>`)) :
-          `<a class="btn" style="flex:1" href="${esc(li.url || ytSearchUrl(s))}" target="_blank" rel="noopener">YouTube ↗</a>`}
-        </div>
-        ${li.kind === 'Spotify' ? `<a class="link" style="color:#1F5FBF" href="${esc(li.url)}" target="_blank" rel="noopener">Open in Spotify app ›</a>` : ''}
       </div>
       <div id="playerslot"></div>
       <div class="scroll">${parts.length ? lyricsHTML(s.lyrics) + `<div style="padding:0 20px 30px"><button class="link" data-act="lyredit" data-id="${s.id}">Edit lyrics</button></div>` : `<div class="nolyrics">No lyrics yet. <button class="link" data-act="lyredit" data-id="${s.id}">Add lyrics</button></div>`}</div>
@@ -403,6 +403,7 @@
     let el = $('#gp'); if (el) return el;
     el = document.createElement('div'); el.id = 'gp'; el.className = 'gp hidden';
     el.innerHTML = `
+      <div class="gp-grip" aria-hidden="true"><i></i></div>
       <div class="gp-video"><div id="ytp"></div>
         <div class="gp-cover"><small>MY TRACK</small><b id="gcov" dir="rtl"></b><audio id="gpa" playsinline preload="auto"></audio></div>
         <button class="gp-min" data-act="gpmin">Minimize</button>
@@ -419,6 +420,8 @@
           <button class="gp-c" data-act="setA" id="ba">A</button>
           <button class="gp-c" data-act="setB" id="bb">B</button>
           <button class="gp-c gp-clr" data-act="clearab" aria-label="Clear loop">✕</button>
+          <button class="gp-c gp-sz" data-act="gpsize" aria-label="Bigger or smaller player" id="gpsz">⤢</button>
+          <button class="gp-c gp-close" data-act="gpclose" aria-label="Close player">✕</button>
         </div>
         <div class="menu gp-speeds hidden" id="speedmenu">${[0.5, 0.75, 0.9, 1, 1.25].map(v => `<button class="opt" data-act="speed" data-v="${v}">${v}×${v === 1 ? ' normal' : ''}</button>`).join('')}</div>
       </div>
@@ -434,7 +437,7 @@
     const s = DB.songs[id]; src = src || songSource(s); if (!src) return false;
     const li = linkInfo(s.youtube); if (src === 'yt' && !li.vid) return false;
     gpEl(); GP.songId = id; GP.a = GP.b = null; GP.lastT = 0;
-    GP.mode = (UI.view === 'song' && UI.songId === id) ? 'expanded' : 'mini';
+    GP.mode = 'float';
     resetAB();
     // stop whichever source is not used
     if (src === 'audio') { if (ytPlayer && ytPlayer.pauseVideo && GP.ready) ytPlayer.pauseVideo(); }
@@ -500,29 +503,57 @@
     const lp = $('#plp');
     if (lp && d) { if (GP.a != null && GP.b != null) { lp.classList.remove('hidden'); lp.style.left = (GP.a / d * 100) + '%'; lp.style.width = ((GP.b - GP.a) / d * 100) + '%'; } else lp.classList.add('hidden'); }
   }
-  // place the global player: docked inside the song page, or floating mini bar
+  // place the global player: a small window floating in a corner (default), or bigger —
+  // docked on top of the lyrics on a phone, beside them on a tablet
+  function gpBounds(w, h) {
+    const appR = app().getBoundingClientRect();
+    const head = app().querySelector('.songhead') || $('#hdr');
+    const foot = app().querySelector('.tonightbar, .footnav');
+    const top = (head ? head.getBoundingClientRect().bottom : appR.top) + 8;
+    const bottom = (foot ? foot.getBoundingClientRect().top : window.innerHeight) - 8;
+    return { l: appR.left + 10, r: appR.right - 10 - w, t: top, b: Math.max(top, bottom - h) };
+  }
   function layoutGP() {
     const el = $('#gp'); if (!el) return;
-    document.body.classList.remove('has-gp-exp', 'has-gp-mini');
+    document.body.classList.remove('has-gp-exp', 'has-gp-mini', 'has-gp-side');
     if (!GP.songId) { el.className = 'gp hidden'; return; }
     const here = UI.view === 'song' && UI.songId === GP.songId;
     const slot = $('#playerslot');
     const appR = app().getBoundingClientRect();
+    const au = GP.src === 'audio' ? ' audio' : '';
+    const sz = $('#gpsz'); if (sz) sz.textContent = here && GP.mode === 'expanded' ? '⤡' : '⤢';
+    el.style.transform = '';
     if (here && GP.mode === 'expanded' && slot) {
-      el.className = 'gp expanded' + (GP.src === 'audio' ? ' audio' : ''); document.body.classList.add('has-gp-exp');
-      el.style.left = (appR.left + 12) + 'px'; el.style.width = (appR.width - 24) + 'px'; el.style.bottom = '';
-      slot.style.height = el.offsetHeight + 16 + 'px';
-      el.style.top = (slot.getBoundingClientRect().top + 8) + 'px';
+      const wide = appR.width >= 700;
+      if (wide) {
+        el.className = 'gp expanded side' + au; document.body.classList.add('has-gp-exp', 'has-gp-side');
+        const w = Math.round(appR.width * 0.42); el.style.width = w + 'px'; el.style.left = (appR.left + 12) + 'px'; el.style.bottom = '';
+        slot.style.height = '0'; el.style.top = (slot.getBoundingClientRect().top + 8) + 'px';
+        document.documentElement.style.setProperty('--gp-side', (w + 24) + 'px');
+      } else {
+        el.className = 'gp expanded' + au; document.body.classList.add('has-gp-exp');
+        el.style.left = (appR.left + 10) + 'px'; el.style.width = (appR.width - 20) + 'px'; el.style.bottom = '';
+        slot.style.height = el.offsetHeight + 12 + 'px';
+        el.style.top = (slot.getBoundingClientRect().top + 6) + 'px';
+      }
     } else {
-      el.className = 'gp mini' + (GP.src === 'audio' ? ' audio' : ''); document.body.classList.add('has-gp-mini');
-      el.style.top = ''; el.style.left = (appR.left + 12) + 'px'; el.style.width = (appR.width - 24) + 'px';
-      const foot = app().querySelector('.tonightbar, .footnav');
-      el.style.bottom = (foot ? (window.innerHeight - foot.getBoundingClientRect().top + 8) : 12) + 'px';
-      const n = $('#gmn'); if (n) n.textContent = DB.songs[GP.songId] ? DB.songs[GP.songId].title : '';
+      el.className = 'gp float' + au; document.body.classList.add('has-gp-mini');
       if (slot) slot.style.height = '0';
+      el.style.width = ''; el.style.bottom = '';
+      const w = el.offsetWidth || 212, h = el.offsetHeight || 170; const B = gpBounds(w, h); const c = SET.gpCorner || 'br';
+      el.style.left = (c[1] === 'l' ? B.l : B.r) + 'px'; el.style.top = (c[0] === 't' ? B.t : B.b) + 'px';
     }
     paintPlay();
   }
+  // drag the small window by its handle; let go and it snaps to the nearest corner
+  (function () {
+    let d = null;
+    document.addEventListener('pointerdown', e => { const g = e.target.closest && e.target.closest('.gp.float .gp-grip'); if (!g) return; const el = $('#gp'); const r = el.getBoundingClientRect(); d = { x: e.clientX, y: e.clientY, l: r.left, t: r.top, el }; try { g.setPointerCapture(e.pointerId); } catch (x) {} e.preventDefault(); });
+    document.addEventListener('pointermove', e => { if (!d) return; d.el.style.left = (d.l + e.clientX - d.x) + 'px'; d.el.style.top = (d.t + e.clientY - d.y) + 'px'; });
+    const end = () => { if (!d) return; const r = d.el.getBoundingClientRect(); const appR = app().getBoundingClientRect(); const B = gpBounds(r.width, r.height);
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2; SET.gpCorner = (cy < (B.t + B.b + r.height) / 2 ? 't' : 'b') + (cx < appR.left + appR.width / 2 ? 'l' : 'r'); saveSet(); d = null; layoutGP(); };
+    document.addEventListener('pointerup', end); document.addEventListener('pointercancel', end);
+  })();
   document.addEventListener('visibilitychange', () => {
     // iOS can pause/reset the video when you leave the app; pick up where it was
     if (document.visibilityState === 'visible' && GP.songId && GP.src === 'yt' && P.ok() && GP.lastT > 2 && P.cur() < 1) P.seek(GP.lastT);
@@ -695,7 +726,7 @@
   }
   function norm(t) { return (t || '').toLowerCase().replace(/[֑-ׇ]/g, '').replace(/[׳'"״]/g, ''); }
   function searchResults() {
-    const q = norm(UI.search.q.trim()); if (!q) return '<div class="empty">Type to search every list at once.</div>';
+    const q = norm(UI.search.q.trim()); if (!q) { const nm = Object.values(DB.songs).filter(s => s.memo).length; return '<div class="empty">Type to search every list at once.' + (nm ? `<br><br><button class="link" data-act="dbmemo">🎙 See the ${nm} song${nm === 1 ? '' : 's'} you recorded</button>` : '') + '</div>'; }
     const titles = [], lyr = [];
     DB.lists.forEach((L, li) => {
       if (UI.search.scope === 'this' && li !== UI.idx) return;
@@ -730,7 +761,8 @@
     const onList = new Set(); DB.lists.forEach(L => L.sections.forEach(S => S.ids.forEach(id => onList.add(id))));
     const all = Object.values(DB.songs);
     const langs = []; all.forEach(s => { if (s.lang && !langs.includes(s.lang)) langs.push(s.lang); });
-    const tabs = [['off', 'Not on a list', all.filter(s => !onList.has(s.id)).length], ['all', 'All songs', all.length]].concat(langs.map(l => [l, l, all.filter(s => s.lang === l).length]));
+    const nMemo = all.filter(s => s.memo).length;
+    const tabs = [['off', 'Not on a list', all.filter(s => !onList.has(s.id)).length], ['all', 'All songs', all.length]].concat(nMemo ? [['__memo', '🎙 Recorded', nMemo]] : []).concat(langs.map(l => [l, l, all.filter(s => s.lang === l).length]));
     const tab = UI.dbv.tab;
     return `<div class="page">
       <div style="padding:10px 14px;display:flex;flex-direction:column;gap:8px;border-bottom:var(--bw) solid var(--ink)">
@@ -743,11 +775,11 @@
   function dbResults(onList) {
     if (!onList) { onList = new Set(); DB.lists.forEach(L => L.sections.forEach(S => S.ids.forEach(id => onList.add(id)))); }
     const tab = UI.dbv.tab; const q = norm(UI.dbv.q.trim());
-    let ss = Object.values(DB.songs).filter(s => tab === 'all' ? true : tab === 'off' ? !onList.has(s.id) : s.lang === tab);
+    let ss = Object.values(DB.songs).filter(s => tab === 'all' ? true : tab === 'off' ? !onList.has(s.id) : tab === '__memo' ? s.memo : s.lang === tab);
     if (q) ss = ss.filter(s => norm(s.title + ' ' + s.tune + ' ' + s.aliases).includes(q));
     ss.sort((a, b) => a.title.localeCompare(b.title, 'he'));
     const n = ss.length; ss = ss.slice(0, 300);
-    return `<div class="shead"><span class="muted">${n} songs${n > 300 ? ' · showing 300, type to narrow' : ''}</span><b>${tab === 'off' ? 'NOT ON A LIST' : esc(tab === 'all' ? 'ALL' : tab)}</b></div>` +
+    return `<div class="shead"><span class="muted">${n} songs${n > 300 ? ' · showing 300, type to narrow' : ''}</span><b>${tab === 'off' ? 'NOT ON A LIST' : tab === '__memo' ? 'RECORDED' : esc(tab === 'all' ? 'ALL' : tab)}</b></div>` +
       (ss.map(s => `<div class="srow"><button class="open" data-act="dbopen" data-id="${s.id}"><span class="key${s.key ? '' : ' none'}">${keyHTML(s.key)}</span><span class="two"><b>${esc(s.title)}${s.tune ? ` <span class="muted" style="font-weight:400;font-size:13px">· ${esc(s.tune)}</span>` : ''}</b><small>${onList.has(s.id) ? '' : 'not on a list'}${s.lyrics ? (onList.has(s.id) ? '' : ' · ') + 'lyrics' + (s.lang ? ' · ' + esc(s.lang) : '') : ''}</small></span></button></div>`).join('') || '<div class="empty">Nothing here</div>');
   }
 
@@ -827,7 +859,8 @@
         <div class="field"><span class="lbl">LOOK</span><div class="seg"><button class="${SET.look === 'A' ? 'on' : ''}" data-act="look" data-v="A">Look A · Linen</button><button class="${SET.look === 'B' ? 'on' : ''}" data-act="look" data-v="B">Look B · Quiet</button></div></div>
         <div class="field"><span class="lbl">SONG LIST SIZE · BIGGER = FEWER SONGS ON SCREEN</span><div class="seg">${[['S', 'Small'], ['M', 'Normal'], ['L', 'Large'], ['XL', 'X-Large']].map(v => `<button class="${(SET.listSize || 'M') === v[0] ? 'on' : ''}" data-act="listsize" data-v="${v[0]}">${v[1]}</button>`).join('')}</div></div>
         <div class="field"><span class="lbl">LYRICS SIZE · ${SET.lyricSize}px</span><div class="seg">${[18, 20, 22, 26, 30].map(v => `<button class="${SET.lyricSize === v ? 'on' : ''}" data-act="lsize" data-v="${v}">${v}</button>`).join('')}</div></div>
-        <span class="muted" style="font-size:12px;line-height:1.4">Your own audio tracks stay on this phone and are not inside the backup file. Automatic cloud backup and the same library on two phones (sync) come in a later version.</span>
+        ${Object.values(DB.songs).some(s => s.memo) ? `<button class="btn" data-act="memoexport">🎙 Export my recordings (${Object.values(DB.songs).filter(s => s.memo).length}) as a .zip</button>` : ''}
+        <span class="muted" style="font-size:12px;line-height:1.4">Your own audio tracks and 🎙 recordings stay on this phone and are not inside the backup file — use “Export my recordings” to keep a copy. Automatic cloud backup and the same library on two phones (sync) come in a later version.</span>
         <button class="link" style="color:var(--danger);align-self:flex-start" data-act="reset">${UI.resetArm ? 'Tap again — this erases your changes and reloads the original list' : 'Reset to the original song list'}</button>
       </div></div></div>`;
   }
@@ -1007,6 +1040,25 @@
         <button class="opt" data-act="newevsheet" style="color:var(--accent)">＋ New event</button>
         <button class="opt" data-act="close" style="justify-content:center">Done</button></div></div>`;
     }
+    if (o.type === 'memo') return memoSheet(o);
+    if (o.type === 'aa') return `<div class="scrim" data-act="close"><div class="sheet" data-stop="1" style="gap:10px"><span class="grab"></span><b>Lyrics text size · <span id="aasz">${SET.lyricSize}</span>px</b>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn" style="min-height:52px;font-size:16px;font-weight:800" data-act="size" data-d="-2">A−</button><button class="btn" style="min-height:52px;font-size:22px;font-weight:800" data-act="size" data-d="2">A+</button></div>
+      <button class="btn dark" data-act="close">Done</button></div></div>`;
+    if (o.type === 'songmore') {
+      const sg = DB.songs[o.id]; const lk = linkInfo(sg.youtube); const pl = places(sg.id); const other = alsoInOther(sg);
+      const it = (act, label, sub, extra) => `<button class="opt" data-act="${act}" data-id="${sg.id}"${extra || ''}><span>${label}</span>${sub ? `<small dir="auto">${sub}</small>` : ''}</button>`;
+      return `<div class="scrim" data-act="close"><div class="sheet" data-stop="1" style="gap:0;padding-bottom:16px"><span class="grab"></span>
+        <b dir="auto" style="padding:0 4px 10px;font-size:16px;text-align:right">${esc(sg.title)}</b>
+        <div class="morelist">${it('places', 'Lists this song is in', esc(pl.map(placeName).join(' · ') || 'not on a list yet'))}
+        ${it('addto', 'Add to another event', 'not the one in the bottom bar')}
+        ${it('memo', sg.memo ? 'Record again or delete recording' : 'Record the tune', 'sing the first few bars, up to 30 seconds')}
+        ${sg.track && lk.vid ? it('listen', '▶ Play YouTube instead of my track', '', ' data-src="yt"') : ''}
+        ${lk.url ? `<a class="opt" href="${esc(lk.url)}" target="_blank" rel="noopener"><span>Open in ${esc(lk.kind === 'YouTube search' ? 'YouTube' : lk.kind || 'browser')} ↗</span></a>` : `<a class="opt" href="${esc(ytSearchUrl(sg))}" target="_blank" rel="noopener"><span>Search YouTube ↗</span></a>`}
+        ${it('lyredit', 'Edit lyrics', '')}
+        ${it('editsong', 'Edit song', 'title, artist, link, key, list')}</div>
+        ${other ? `<span class="muted" style="font-size:12px;padding:8px 4px 0">Also in ${esc(other)}</span>` : ''}
+        <button class="btn" style="margin-top:10px" data-act="close">Close</button></div></div>`;
+    }
     if (o.type === 'newlist') {
       return `<div class="scrim" data-act="close"><div class="sheet" data-stop="1"><span class="grab"></span><b style="font-size:19px">${o.addTo != null ? 'New category in ' + esc(DB.lists[o.addTo].name) : 'New list'}</b>
         ${o.addTo != null ? '' : `<label class="field"><span class="lbl">LIST NAME</span><input class="inp" id="nlname" dir="auto" value="${esc(o.name || '')}" placeholder="Name of list"></label>`}
@@ -1056,6 +1108,98 @@
         <div style="display:flex;gap:8px"><button class="btn" style="flex:1;color:var(--danger);border-color:var(--danger)" data-act="delev">${o.delArm ? 'Tap again to delete' : 'Delete event'}</button><button class="btn primary" style="flex:1" data-act="saveev">Save</button></div></div></div>`;
     }
     return '';
+  }
+
+  // ---------- voice recordings: play from the row, record from the song page ----------
+  const MEMO = { au: null, id: null, url: null };
+  function memoStop() {
+    if (MEMO.au) { MEMO.au.pause(); }
+    $$('.row.mplay').forEach(r => { r.classList.remove('mplay'); r.style.removeProperty('--mp'); });
+    $$('.micb.on, .ib.memo.on').forEach(b => b.classList.remove('on'));
+    MEMO.id = null;
+  }
+  function memoPlay(id) {
+    if (MEMO.id === id) { memoStop(); return; }
+    memoStop();
+    if (GP.songId && P.ok() && P.playing()) P.pause();
+    memoGet(id).then(t => {
+      if (!t) { toast('Recording not found on this phone'); const sg = DB.songs[id]; if (sg) { sg.memo = false; saveDB(); render(); } return; }
+      if (!MEMO.au) { MEMO.au = new Audio(); MEMO.au.setAttribute('playsinline', ''); }
+      if (MEMO.url) URL.revokeObjectURL(MEMO.url);
+      MEMO.url = URL.createObjectURL(t.blob); MEMO.id = id; const au = MEMO.au; au.src = MEMO.url;
+      au.ontimeupdate = () => { const d = isFinite(au.duration) && au.duration ? au.duration : 30; $$(`.row[data-id="${id}"]`).forEach(r => { r.classList.add('mplay'); r.style.setProperty('--mp', Math.min(100, au.currentTime / d * 100) + '%'); }); };
+      au.onended = memoStop;
+      $$(`.micb[data-id="${id}"], .ib.memo`).forEach(b => b.classList.add('on'));
+      au.play().catch(() => { toast('Tap again to play'); memoStop(); });
+    });
+  }
+  const REC = { state: 'idle', mr: null, stream: null, chunks: [], blob: null, url: null, t0: 0, timer: null, ac: null, an: null, prev: null };
+  function recCleanup() {
+    clearInterval(REC.timer); REC.timer = null;
+    if (REC.stream) REC.stream.getTracks().forEach(t => t.stop()); REC.stream = null;
+    if (REC.ac) { try { REC.ac.close(); } catch (e) {} REC.ac = null; REC.an = null; }
+    if (REC.prev) { REC.prev.pause(); }
+  }
+  function recStart() {
+    if (!navigator.mediaDevices || !window.MediaRecorder) { toast('Recording is not supported in this browser'); return; }
+    recCleanup(); memoStop();
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false } }).then(stream => {
+      REC.stream = stream; REC.chunks = [];
+      const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+      const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined); REC.mr = mr;
+      mr.ondataavailable = e => { if (e.data && e.data.size) REC.chunks.push(e.data); };
+      mr.onstop = () => { REC.blob = new Blob(REC.chunks, { type: mr.mimeType || type || 'audio/mp4' }); REC.dur = (Date.now() - REC.t0) / 1000; recCleanup(); REC.state = 'done'; if (UI.overlay && UI.overlay.type === 'memo') render(); };
+      try { const AC = window.AudioContext || window.webkitAudioContext; REC.ac = new AC(); const src = REC.ac.createMediaStreamSource(stream); REC.an = REC.ac.createAnalyser(); REC.an.fftSize = 64; src.connect(REC.an); } catch (e) {}
+      mr.start(); REC.t0 = Date.now(); REC.state = 'rec'; render();
+      const buf = new Uint8Array(32);
+      REC.timer = setInterval(() => {
+        const el = (Date.now() - REC.t0) / 1000; const tt = $('#rectime'); if (tt) tt.textContent = fmtTime(el);
+        if (REC.an) { REC.an.getByteFrequencyData(buf); $$('#recwave i').forEach((b, i) => { b.style.height = Math.max(4, Math.min(34, buf[i + 1] / 6)) + 'px'; }); }
+        if (el >= 30) recStop();
+      }, 100);
+    }).catch(() => { toast('Microphone blocked — allow it in the browser settings'); REC.state = 'idle'; render(); });
+  }
+  function recStop() { if (REC.mr && REC.mr.state === 'recording') REC.mr.stop(); clearInterval(REC.timer); REC.timer = null; }
+  function memoSheet(o) {
+    const sg = DB.songs[o.id]; const st = REC.state;
+    const wave = `<div class="recwave" id="recwave">${Array.from({ length: 14 }, () => '<i></i>').join('')}</div>`;
+    let body = '';
+    if (st === 'rec') body = `${wave}<div class="rectime"><span id="rectime">0:00</span> <small>/ 0:30</small></div>
+      <button class="recbtn on" data-act="recstop" aria-label="Stop recording"><i></i></button><span class="muted" style="font-size:13px">Recording… tap to stop</span>`;
+    else if (st === 'done') body = `<div class="rectime">${fmtTime(REC.dur || 0)}</div>
+      <div class="recrow"><button class="btn" data-act="recplay">▶ Play</button><button class="btn" data-act="recstart">Redo</button><button class="btn dark" data-act="reckeep">Keep</button></div>`;
+    else body = `<button class="recbtn" data-act="recstart" aria-label="Start recording"><i></i></button>
+      <span class="muted" style="font-size:13px">Tap and sing the first few bars — stops by itself at 0:30</span>
+      ${sg.memo ? `<div class="recrow"><button class="btn" data-act="memoplay" data-id="${sg.id}">▶ Play saved recording</button><button class="btn" style="color:var(--danger)" data-act="memodel">${o.delArm ? 'Sure? Delete' : 'Delete'}</button></div><span class="muted" style="font-size:12px">Recording again replaces the saved one.</span>` : ''}`;
+    return `<div class="scrim" data-act="memoclose"><div class="sheet memo" data-stop="1"><span class="grab"></span>
+      <b dir="auto" style="font-size:17px;text-align:center">${esc(sg.title)}</b>${body}
+      <button class="link" data-act="memoclose" style="align-self:center">Close</button></div></div>`;
+  }
+
+  // all recordings as one .zip (stored, no compression — audio is already compressed)
+  function exportMemos() {
+    const ss = Object.values(DB.songs).filter(s => s.memo); if (!ss.length) { toast('No recordings yet'); return; }
+    toast('Preparing ' + ss.length + ' recordings…');
+    Promise.all(ss.map(s => memoGet(s.id).then(t => t ? t.blob.arrayBuffer().then(buf => ({ s, buf, type: t.type || t.blob.type })) : null))).then(items => {
+      items = items.filter(Boolean);
+      const T = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; T[n] = c >>> 0; }
+      const crc = u => { let c = 0xFFFFFFFF; for (let i = 0; i < u.length; i++) c = T[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+      const enc = new TextEncoder(); const parts = [], central = []; let off = 0; const used = {};
+      items.forEach(({ s, buf, type }) => {
+        const ext = /webm/.test(type) ? 'webm' : 'm4a';
+        let base = (s.title + (s.key ? ' (' + s.key.replace(/\//g, '-') + ')' : '')).replace(/[\\/:*?"<>|]/g, '').trim() || ('song ' + s.id);
+        if (used[base]) base += ' ' + (++used[base]); else used[base] = 1;
+        const name = enc.encode(base + '.' + ext); const data = new Uint8Array(buf); const c = crc(data);
+        const h = new DataView(new ArrayBuffer(30)); h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint32(14, c, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true);
+        parts.push(new Uint8Array(h.buffer), name, data);
+        const ch = new DataView(new ArrayBuffer(46)); ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint32(16, c, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, name.length, true); ch.setUint32(42, off, true);
+        central.push(new Uint8Array(ch.buffer), name); off += 30 + name.length + data.length;
+      });
+      const csize = central.reduce((a, b) => a + b.length, 0);
+      const e = new DataView(new ArrayBuffer(22)); e.setUint32(0, 0x06054b50, true); e.setUint16(8, items.length, true); e.setUint16(10, items.length, true); e.setUint32(12, csize, true); e.setUint32(16, off, true);
+      const blob = new Blob(parts.concat(central, [new Uint8Array(e.buffer)]), { type: 'application/zip' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'song-library-recordings-' + today() + '.zip'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    }).catch(() => toast('Could not export the recordings'));
   }
 
   // ---------- slide a finger along the dots to flip through the lists ----------
@@ -1200,11 +1344,15 @@
       case 'totop': { const c = $(`.col[data-li="${UI.idx}"]`); if (c) c.scrollTo({ top: 0, behavior: 'smooth' }); UI.scroll[UI.idx] = 0; break; }
       case 'tonight': go('tonight'); break;
       case 'settings': go('settings'); break;
-      case 'size': SET.lyricSize = Math.max(16, Math.min(40, SET.lyricSize + +el.dataset.d)); saveSet(); document.documentElement.style.setProperty('--lyric-size', SET.lyricSize + 'px'); break;
+      case 'size': SET.lyricSize = Math.max(16, Math.min(40, SET.lyricSize + +el.dataset.d)); saveSet(); document.documentElement.style.setProperty('--lyric-size', SET.lyricSize + 'px'); { const z = $('#aasz'); if (z) z.textContent = SET.lyricSize; } break;
       case 'editsong': startEdit(id); break;
       case 'listen': { const s = DB.songs[UI.songId]; const src = el.dataset.src || songSource(s); if (src) { UI.queue = false; playSong(UI.songId, true, src); } else openEmbed(); break; }
       case 'closeembed': { const sl = $('#playerslot'); if (sl) sl.innerHTML = ''; break; }
-      case 'gpmin': GP.mode = 'mini'; layoutGP(); if (UI.view === 'song') render(); break;
+      case 'gpmin': GP.mode = 'float'; layoutGP(); if (UI.view === 'song') render(); break;
+      case 'gpsize': { const here = UI.view === 'song' && UI.songId === GP.songId; if (here && GP.mode === 'expanded') { GP.mode = 'float'; render(); } else { GP.mode = 'expanded'; if (!here) go('song', { songId: GP.songId, ctx: UI.queue ? { type: 'tonight' } : { type: 'section' } }); else render(); } break; }
+      case 'yttoggle': { if (GP.songId === id) { closePlayer(); render(); break; } const sg = DB.songs[id]; const src = songSource(sg); if (src) { UI.queue = false; playSong(id, true, src); } else openEmbed(); break; }
+      case 'aamenu': UI.overlay = { type: 'aa' }; render(); break;
+      case 'songmore': UI.overlay = { type: 'songmore', id }; render(); break;
       case 'gpexpand': GP.mode = 'expanded'; if (!(UI.view === 'song' && UI.songId === GP.songId)) go('song', { songId: GP.songId, ctx: UI.queue ? { type: 'tonight' } : { type: 'section' } }); else render(); break;
       case 'gpclose': closePlayer(); break;
       case 'pp': if (P.ok()) { P.playing() ? P.pause() : P.play(); setTimeout(paintPlay, 150); } break;
@@ -1256,6 +1404,14 @@
         DB.events.push(n); DB.currentEvent = n.id; saveDB(); UI.overlay = null; render(); toast('★ now adds to ' + n.title); break; }
       case 'addto': UI.overlay = { type: 'addto', id }; render(); break;
       case 'places': UI.overlay = { type: 'places', id }; render(); break;
+      case 'memoplay': memoPlay(id); break;
+      case 'memo': REC.state = 'idle'; REC.blob = null; UI.overlay = { type: 'memo', id }; render(); break;
+      case 'recstart': recStart(); break;
+      case 'recstop': recStop(); break;
+      case 'recplay': { if (!REC.blob) break; if (REC.url) URL.revokeObjectURL(REC.url); REC.url = URL.createObjectURL(REC.blob); if (!REC.prev) { REC.prev = new Audio(); REC.prev.setAttribute('playsinline', ''); } REC.prev.src = REC.url; REC.prev.play().catch(() => {}); break; }
+      case 'reckeep': { const sid = UI.overlay.id; const b = REC.blob; if (!b) break; memoPut(sid, b).then(() => { DB.songs[sid].memo = true; saveDB(); REC.state = 'idle'; REC.blob = null; UI.overlay = null; render(); toast('🎙 Recording saved'); }).catch(() => toast('Could not save the recording')); break; }
+      case 'memodel': { const o = UI.overlay; if (!o.delArm) { o.delArm = true; render(); break; } memoDel(o.id).then(() => { DB.songs[o.id].memo = false; saveDB(); UI.overlay = null; render(); toast('Recording deleted'); }); break; }
+      case 'memoclose': if (REC.state === 'rec') { REC.mr.onstop = null; recStop(); } recCleanup(); REC.state = 'idle'; UI.overlay = null; render(); break;
       case 'newlist': UI.overlay = { type: 'newlist', secs: [] }; render(); setTimeout(() => { const x = $('#nlname'); if (x) x.focus(); }, 50); break;
       case 'addsec': UI.overlay = { type: 'newlist', addTo: +el.dataset.li, secs: [] }; render(); setTimeout(() => { const x = $('#nlsec'); if (x) x.focus(); }, 50); break;
       case 'nlsec': { const o = UI.overlay; const n = $('#nlname'); if (n) o.name = n.value; const v = ($('#nlsec').value || '').trim(); if (v && !o.secs.includes(v)) o.secs.push(v); render(); setTimeout(() => { const x = $('#nlsec'); if (x) x.focus(); }, 30); break; }
@@ -1285,6 +1441,8 @@
       case 'goplace': UI.ctx = { type: 'section', li: +el.dataset.li, si: +el.dataset.si }; render(); break;
       case 'dbtab': UI.dbv.tab = el.dataset.v; render(); break;
       case 'opendb': UI.overlay = null; go('db'); break;
+      case 'dbmemo': UI.dbv.tab = '__memo'; UI.dbv.q = ''; go('db'); break;
+      case 'memoexport': exportMemos(); break;
       case 'dbopen': go('song', { songId: id, ctx: { type: 'db' } }); break;
       case 'pastgigs': UI.overlay.showPast = !UI.overlay.showPast; render(); break;
       case 'toggleto': { const e2 = DB.events.find(x => x.id === el.dataset.v); const sid = UI.overlay.id; const i = e2.ids.indexOf(sid); if (i >= 0) e2.ids.splice(i, 1); else e2.ids.push(sid); saveDB(); render(); break; }
