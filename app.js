@@ -403,7 +403,8 @@
     let el = $('#gp'); if (el) return el;
     el = document.createElement('div'); el.id = 'gp'; el.className = 'gp hidden';
     el.innerHTML = `
-      <div class="gp-grip" aria-hidden="true"><i></i></div>
+      <div class="gp-grip"><i></i><button class="gp-tuck" data-act="gptuck" aria-label="Shrink to a small tab">–</button></div>
+      <button class="gp-tab" data-act="gptuck" aria-label="Show the video"><span class="gp-tabpp" id="pptab"></span><b id="gptabt" dir="rtl"></b><span class="gp-tabx">▢</span></button>
       <div class="gp-video"><div id="ytp"></div>
         <div class="gp-cover"><small>MY TRACK</small><b id="gcov" dir="rtl"></b><audio id="gpa" playsinline preload="auto"></audio></div>
         <button class="gp-min" data-act="gpmin">Minimize</button>
@@ -491,6 +492,7 @@
     const playing = P.ok() && P.playing();
     const ic = playing ? I.pause('#FFFDF8') : I.play('#FFFDF8').replace(/16/g, '24');
     ['#ppbtn', '#ppbtn2'].forEach(k => { const b = $(k); if (b) b.innerHTML = ic; });
+    const pt = $('#pptab'); if (pt) pt.textContent = playing ? '❚❚' : '▶';
   }
   function progress() {
     if (!GP.songId || !P.ok()) return;
@@ -540,18 +542,28 @@
       el.className = 'gp float' + au; document.body.classList.add('has-gp-mini');
       if (slot) slot.style.height = '0';
       el.style.width = ''; el.style.bottom = '';
-      const w = el.offsetWidth || 212, h = el.offsetHeight || 170; const B = gpBounds(w, h); const c = SET.gpCorner || 'br';
-      el.style.left = (c[1] === 'l' ? B.l : B.r) + 'px'; el.style.top = (c[0] === 't' ? B.t : B.b) + 'px';
+      if (GP.tuck) el.classList.add('tucked');
+      const tt = $('#gptabt'); if (tt) tt.textContent = DB.songs[GP.songId] ? DB.songs[GP.songId].title : '';
+      const w = el.offsetWidth || 212, h = el.offsetHeight || 170; const B = gpBounds(w, h);
+      if (SET.gpPos) { el.style.left = Math.round(B.l + Math.max(0, Math.min(1, SET.gpPos.x)) * Math.max(0, B.r - B.l)) + 'px'; el.style.top = Math.round(B.t + Math.max(0, Math.min(1, SET.gpPos.y)) * Math.max(0, B.b - B.t)) + 'px'; }
+      else { const c = SET.gpCorner || 'br'; el.style.left = (c[1] === 'l' ? B.l : B.r) + 'px'; el.style.top = (c[0] === 't' ? B.t : B.b) + 'px'; }
     }
     paintPlay();
   }
   // drag the small window by its handle; let go and it snaps to the nearest corner
   (function () {
     let d = null;
-    document.addEventListener('pointerdown', e => { const g = e.target.closest && e.target.closest('.gp.float .gp-grip'); if (!g) return; const el = $('#gp'); const r = el.getBoundingClientRect(); d = { x: e.clientX, y: e.clientY, l: r.left, t: r.top, el }; try { g.setPointerCapture(e.pointerId); } catch (x) {} e.preventDefault(); });
-    document.addEventListener('pointermove', e => { if (!d) return; d.el.style.left = (d.l + e.clientX - d.x) + 'px'; d.el.style.top = (d.t + e.clientY - d.y) + 'px'; });
-    const end = () => { if (!d) return; const r = d.el.getBoundingClientRect(); const appR = app().getBoundingClientRect(); const B = gpBounds(r.width, r.height);
-      const cx = r.left + r.width / 2, cy = r.top + r.height / 2; SET.gpCorner = (cy < (B.t + B.b + r.height) / 2 ? 't' : 'b') + (cx < appR.left + appR.width / 2 ? 'l' : 'r'); saveSet(); d = null; layoutGP(); };
+    document.addEventListener('pointerdown', e => {
+      if (!e.target.closest) return; const g = e.target.closest('.gp.float .gp-grip, .gp.float .gp-tab, .gp.float .gp-row'); if (!g) return;
+      if (e.target.closest('.gp-tuck') || (g.classList.contains('gp-row') && e.target.closest('button'))) return;
+      const el = $('#gp'); const r = el.getBoundingClientRect(); d = { x: e.clientX, y: e.clientY, l: r.left, t: r.top, el, moved: false, src: e.target };
+      try { g.setPointerCapture(e.pointerId); } catch (x) {}
+    });
+    document.addEventListener('pointermove', e => { if (!d) return; const dx = e.clientX - d.x, dy = e.clientY - d.y; if (!d.moved && Math.abs(dx) + Math.abs(dy) < 6) return; d.moved = true; e.preventDefault();
+      d.el.style.left = (d.l + dx) + 'px'; d.el.style.top = (d.t + dy) + 'px'; });
+    const end = () => { if (!d) return; const moved = d.moved; const r = d.el.getBoundingClientRect(); const B = gpBounds(r.width, r.height); d = null;
+      if (!moved) return; GP.dragged = Date.now();
+      SET.gpPos = { x: B.r > B.l ? (r.left - B.l) / (B.r - B.l) : 0, y: B.b > B.t ? (r.top - B.t) / (B.b - B.t) : 1 }; saveSet(); layoutGP(); };
     document.addEventListener('pointerup', end); document.addEventListener('pointercancel', end);
   })();
   document.addEventListener('visibilitychange', () => {
@@ -1349,6 +1361,7 @@
       case 'listen': { const s = DB.songs[UI.songId]; const src = el.dataset.src || songSource(s); if (src) { UI.queue = false; playSong(UI.songId, true, src); } else openEmbed(); break; }
       case 'closeembed': { const sl = $('#playerslot'); if (sl) sl.innerHTML = ''; break; }
       case 'gpmin': GP.mode = 'float'; layoutGP(); if (UI.view === 'song') render(); break;
+      case 'gptuck': if (GP.dragged && Date.now() - GP.dragged < 250) break; GP.tuck = !GP.tuck; layoutGP(); break;
       case 'gpsize': { const here = UI.view === 'song' && UI.songId === GP.songId; if (here && GP.mode === 'expanded') { GP.mode = 'float'; render(); } else { GP.mode = 'expanded'; if (!here) go('song', { songId: GP.songId, ctx: UI.queue ? { type: 'tonight' } : { type: 'section' } }); else render(); } break; }
       case 'yttoggle': { if (GP.songId === id) { closePlayer(); render(); break; } const sg = DB.songs[id]; const src = songSource(sg); if (src) { UI.queue = false; playSong(id, true, src); } else openEmbed(); break; }
       case 'aamenu': UI.overlay = { type: 'aa' }; render(); break;
